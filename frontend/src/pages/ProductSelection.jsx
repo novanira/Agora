@@ -7,18 +7,18 @@ import {
   resolveProductChoice,
 } from "../services/optimisation.js";
 import { useBasketCatalog, useProductSelections } from "../services/useBasketCatalog.js";
+import { getOfferPrice, MEMBER_PRICE_LABELS, useMembershipPrices } from "./Optimisation.jsx";
 import "./ProductSelection.css";
 
 const PAGE_SIZE = 8;
 
 function branchAvailability(store, offer) {
-  if (offer?.available) return formatPrice(offer.unitCents);
   if (offer?.product.available === false) return "Out of stock";
   if (offer?.product.available === true) return "Price unavailable";
   return store.hasResults ? "No listing found" : "No store results";
 }
 
-function BranchOffers({ stores, choice }) {
+function BranchOffers({ stores, choice, memberships }) {
   return (
     <div
       className="product-selection-offers"
@@ -31,12 +31,27 @@ function BranchOffers({ stores, choice }) {
         role="list"
         style={{ "--store-columns": Math.ceil(stores.length / 2) }}
       >
-        {stores.map((store) => (
-          <li key={store.key}>
-            <span>{store.name}{store.address && <small className="product-selection-muted">{store.address}</small>}</span>
-            <strong>{branchAvailability(store, choice.offers.get(store.key))}</strong>
-          </li>
-        ))}
+        {stores.map((store) => {
+          const offer = choice.offers.get(store.key);
+          const price = offer ? getOfferPrice(offer, memberships) : null;
+          const hasPrice = Number.isSafeInteger(price?.unitCents);
+          const hasOriginal = hasPrice && Number.isSafeInteger(price.originalUnitCents)
+            && price.originalUnitCents > price.unitCents;
+
+          return (
+            <li key={store.key}>
+              <span>{store.name}{store.address && <small className="product-selection-muted">{store.address}</small>}</span>
+              <strong>{hasPrice ? formatPrice(price.unitCents) : branchAvailability(store, offer)}</strong>
+              {(hasOriginal || price?.label) && (
+                <small className="product-selection-offer-detail">
+                  {hasOriginal && <>Original price <del>{formatPrice(price.originalUnitCents)}</del></>}
+                  {hasOriginal && price?.label && " · "}
+                  {price?.label}
+                </small>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -73,12 +88,27 @@ function ProductImage({ src }) {
   );
 }
 
-function ProductCard({ item, stores, option, selected, onSelect }) {
-  const { product, offers, availableCount, lowestUnitCents } = option;
+function ProductCard({ item, stores, option, selected, onSelect, memberships }) {
+  const { product, offers, availableCount } = option;
   const size = productSize(product);
-  const onlyStore = availableCount === 1
-    ? stores.find((store) => offers.get(store.key)?.available)
+  let best = null;
+  let pricedCount = 0;
+  let unavailableLabel = "";
+  for (const [storeKey, offer] of offers) {
+    const price = getOfferPrice(offer, memberships);
+    if (!Number.isSafeInteger(price?.unitCents)) {
+      if (!unavailableLabel && price?.label) unavailableLabel = price.label;
+      continue;
+    }
+    pricedCount += 1;
+    if (!best || price.unitCents < best.unitCents) best = { ...price, storeKey };
+  }
+  const storeCount = pricedCount || availableCount;
+  const onlyStore = storeCount === 1
+    ? stores.find((store) => best ? store.key === best.storeKey : offers.get(store.key)?.available)
     : null;
+  const priceLabel = best?.label ?? unavailableLabel;
+  const hasOriginal = Number.isSafeInteger(best?.originalUnitCents) && best.originalUnitCents > best.unitCents;
   const src = imageUrl(product.image_url) ?? [...offers.values()]
     .map((offer) => imageUrl(offer.product.image_url))
     .find(Boolean);
@@ -99,17 +129,23 @@ function ProductCard({ item, stores, option, selected, onSelect }) {
       </span>
       <span>
         <strong className="product-selection-price">
-          {availableCount > 1 && "From "}{formatPrice(lowestUnitCents)}
+          {pricedCount > 1 && "From "}{best ? formatPrice(best.unitCents) : "Price unavailable"}
         </strong>
+        {hasOriginal && (
+          <span className="product-selection-offer-detail">
+            Original price <del>{formatPrice(best.originalUnitCents)}</del>
+          </span>
+        )}
+        {priceLabel && <span className="product-selection-offer-detail">{priceLabel}</span>}
         <span className="product-selection-availability">
-          {onlyStore?.name ?? `${availableCount} stores`}
+          {onlyStore?.name ?? `${storeCount} stores`}
         </span>
       </span>
     </label>
   );
 }
 
-function ProductQuery({ item, stores, choices, chosen, hasSelection, onSelect }) {
+function ProductQuery({ item, stores, choices, chosen, hasSelection, onSelect, memberships }) {
   const headingId = useId();
   const railRef = useRef(null);
   const firstNewIndex = useRef(null);
@@ -251,6 +287,7 @@ function ProductQuery({ item, stores, choices, chosen, hasSelection, onSelect })
                 option={option}
                 selected={option.key === chosen?.key}
                 onSelect={onSelect}
+                memberships={memberships}
               />
             ))}
           </div>
@@ -265,7 +302,7 @@ function ProductQuery({ item, stores, choices, chosen, hasSelection, onSelect })
             Your saved choice has no available offer. Choose another product or let Agora recommend one.
           </p>
         )}
-        {chosen && <BranchOffers stores={stores} choice={chosen} />}
+        {chosen && <BranchOffers stores={stores} choice={chosen} memberships={memberships} />}
 
         {hasMore && (
           <div className="product-selection-pagination">
@@ -289,6 +326,8 @@ function ProductQuery({ item, stores, choices, chosen, hasSelection, onSelect })
 export default function ProductSelection() {
   const { items, stores, canCompare, catalog, error, retry } = useBasketCatalog();
   const [selections, choose] = useProductSelections(items);
+  const [memberships, setMembership] = useMembershipPrices();
+  const memberChains = Object.keys(MEMBER_PRICE_LABELS).filter((chain) => stores.some((store) => store.chain === chain));
   const chosenByQuery = new Map();
   let selectedCount = 0;
   if (catalog) {
@@ -332,6 +371,20 @@ export default function ProductSelection() {
       )}
       {catalog && (
         <div className="product-selection-form">
+          {memberChains.length > 0 && (
+            <div className="product-selection-memberships" role="group" aria-label="Member prices">
+              {memberChains.map((chain) => (
+                <label key={chain}>
+                  <input
+                    type="checkbox"
+                    checked={memberships[chain] === true}
+                    onChange={(event) => setMembership(chain, event.target.checked)}
+                  />
+                  {MEMBER_PRICE_LABELS[chain]}
+                </label>
+              ))}
+            </div>
+          )}
           <div className="product-selection-queries">
             {catalog.items.map((item) => (
               <ProductQuery
@@ -342,6 +395,7 @@ export default function ProductSelection() {
                 chosen={chosenByQuery.get(item.key)}
                 hasSelection={selections.has(item.key)}
                 onSelect={choose}
+                memberships={memberships}
               />
             ))}
           </div>

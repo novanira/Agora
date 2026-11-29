@@ -36,7 +36,7 @@ function AppLayout() {
         </NavLink>
 
         <nav className="navigation">
-          <NavLink to="/" end>Home</NavLink>
+          {/* <NavLink to="/" end>Home</NavLink> */}
           <NavLink to="/list">Shopping list</NavLink>
           <NavLink to="/search">Search</NavLink>
           <AccountNav to="/login" className="agora-account-nav-link">Log in</AccountNav>

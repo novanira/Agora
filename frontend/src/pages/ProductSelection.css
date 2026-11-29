@@ -53,6 +53,28 @@
   gap: 24px;
 }
 
+.product-selection-memberships {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.product-selection-memberships label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.product-selection-memberships input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--selection-accent);
+}
+
 .product-selection-query {
   min-inline-size: 0;
 }
@@ -296,6 +318,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.product-selection-offer-detail {
+  display: block;
+  color: var(--selection-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.product-selection-stores .product-selection-offer-detail {
+  grid-column: 1 / -1;
+}
+
 .product-selection-pagination {
   margin-top: 8px;
 }
@@ -423,6 +457,7 @@
 
 @media (pointer: coarse) {
   .button.product-selection-more,
+  .product-selection-memberships label,
   :is(.product-selection-auto, .product-selection-filter-toggle, .product-selection-scroll-button) {
     min-height: 44px;
   }

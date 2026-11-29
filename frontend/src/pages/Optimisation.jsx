@@ -1,8 +1,124 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { buildBasket, formatPrice, productSize, SHORTLIST_SIZE } from "../services/optimisation.js";
 import { useBasketCatalog, useProductSelections } from "../services/useBasketCatalog.js";
 import "./Optimisation.css";
+
+const MEMBERSHIP_KEY = "agora-member-prices";
+const MEMBER_PRICE_LABELS = {
+  new_world: "Use New World member prices",
+  woolworths: "Use Woolworths member prices",
+  paknsave: "Use PAK’nSAVE member prices",
+};
+let savedMemberships = {};
+
+function useMembershipPrices() {
+  const [memberships, setMemberships] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(MEMBERSHIP_KEY)) ?? savedMemberships;
+    } catch {
+      return savedMemberships;
+    }
+  });
+
+  function setMembership(chain, enabled) {
+    const next = { ...memberships, [chain]: enabled };
+    savedMemberships = next;
+    setMemberships(next);
+    try {
+      localStorage.setItem(MEMBERSHIP_KEY, JSON.stringify(next));
+    } catch {
+      // Keep the choice across navigation when storage is unavailable.
+    }
+  }
+
+  return [memberships, setMembership];
+}
+
+function toCents(value) {
+  if (!Number.isFinite(value) || value < 0) return null;
+  const cents = Math.round(value * 100);
+  return Number.isSafeInteger(cents) ? cents : null;
+}
+
+function getOfferPrice(offer, memberships) {
+  if (!offer?.available) return null;
+
+  const { unitCents, product, storeKey } = offer;
+  const listed = { unitCents, originalUnitCents: null, label: "" };
+  const promotion = product.promotion;
+  const memberOnly = promotion?.type === "MEMBERSHIP_DISCOUNT" || promotion?.requires_membership === true;
+  if (promotion?.type !== "DISCOUNT" && promotion?.type !== "MEMBERSHIP_DISCOUNT") return listed;
+  if (promotion.quantity != null && promotion.quantity !== 1) return listed;
+  if (!memberOnly && promotion.requires_membership != null && promotion.requires_membership !== false) return listed;
+
+  const discount = toCents(promotion.price) ?? toCents(promotion.total_price);
+  if (discount === null || discount > unitCents) return listed;
+
+  // If the listing price is already discounted, the supplied original price is the comparison price.
+  const original = [promotion.original_price, product.original_price]
+    .map(toCents)
+    .find((cents) => cents !== null && cents > unitCents) ?? null;
+  const regular = discount < unitCents ? unitCents : original;
+  const chain = storeKey.split(":", 1)[0];
+  if (memberOnly && memberships[chain] !== true) {
+    return { unitCents: regular, originalUnitCents: null, label: `Member price ${formatPrice(discount)} each` };
+  }
+
+  return { unitCents: discount, originalUnitCents: regular, label: memberOnly ? "Member price" : "Special price" };
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- Both pages share the same pricing rules.
+export { MEMBER_PRICE_LABELS, getOfferPrice, useMembershipPrices };
+
+function discountedCatalog(catalog, memberships) {
+  const productsByQuery = new Map();
+  const automaticByQuery = new Map();
+
+  for (const [query, choices] of catalog.productsByQuery) {
+    const byStore = new Map();
+    function priceListing(offer) {
+      if (!byStore.has(offer.storeKey)) byStore.set(offer.storeKey, new Map());
+      const listings = byStore.get(offer.storeKey);
+      if (!listings.has(offer.rank)) {
+        const discount = getOfferPrice(offer, memberships);
+        const priced = discount?.label ? {
+          ...offer,
+          available: discount.unitCents !== null,
+          unitCents: discount.unitCents,
+          product: { ...offer.product, discount },
+        } : offer;
+        listings.set(offer.rank, { offer, priced });
+      }
+      return listings.get(offer.rank).priced;
+    }
+
+    productsByQuery.set(query, choices.map((choice) => ({
+      ...choice,
+      offers: new Map([...choice.offers].map(([store, offer]) => [store, priceListing(offer)])),
+    })));
+
+    const original = catalog.automaticByQuery.get(query);
+    for (const offer of original?.values() ?? []) priceListing(offer);
+    const automatic = new Map();
+    for (const [store, listings] of byStore) {
+      let unavailable = 0;
+      for (const [rank, { offer, priced }] of [...listings].sort(([a], [b]) => a - b)) {
+        if (!offer.available) {
+          unavailable += 1;
+          continue;
+        }
+        // Product grouping can hide a listing. Keep the original winner and avoid admitting later results.
+        if (rank - unavailable >= SHORTLIST_SIZE && offer !== original?.get(store)) continue;
+        const current = automatic.get(store);
+        if (priced.available && (!current || priced.unitCents < current.unitCents)) automatic.set(store, priced);
+      }
+    }
+    automaticByQuery.set(query, automatic);
+  }
+
+  return { ...catalog, productsByQuery, automaticByQuery };
+}
 
 function productLink(value) {
   try {
@@ -20,6 +136,7 @@ function ProductList({ items }) {
       {items.map(({ key, query, count, product, unitCents, totalCents }) => {
         const link = productLink(product.product_url);
         const size = productSize(product);
+        const discount = product.discount;
 
         return (
           <li className="optimisation-product" key={key}>
@@ -31,8 +148,15 @@ function ProductList({ items }) {
                 <strong>{product.name}</strong>
               )}
               {size && <span className="optimisation-note">{size}</span>}
+              {discount?.label && <span className="optimisation-note">{discount.label}</span>}
             </div>
             <div>
+              {discount?.originalUnitCents != null && discount.originalUnitCents > unitCents && (
+                <span className="optimisation-note">
+                  {count > 1 ? "Original total" : "Original price"}{" "}
+                  <del>{formatPrice(discount.originalUnitCents * count)}</del>
+                </span>
+              )}
               <strong>{formatPrice(totalCents)}</strong>
               {count > 1 && (
                 <span className="optimisation-note">{formatPrice(unitCents)} each</span>
@@ -45,7 +169,7 @@ function ProductList({ items }) {
   );
 }
 
-function BasketResults({ basket, requestedCount }) {
+function BasketResults({ basket, requestedCount, chains, memberships, setMembership }) {
   const { groups, branches, missing, itemCount, totalCents } = basket;
 
   return (
@@ -58,6 +182,18 @@ function BasketResults({ basket, requestedCount }) {
             {itemCount} of {requestedCount} items found
             {groups.length > 0 && ` across ${groups.length} ${groups.length === 1 ? "store" : "stores"}`}
           </p>
+        </div>
+        <div className="optimisation-memberships" role="group" aria-label="Member prices">
+          {chains.map((chain) => (
+            <label key={chain}>
+              <input
+                type="checkbox"
+                checked={memberships[chain] === true}
+                onChange={(event) => setMembership(chain, event.target.checked)}
+              />
+              {MEMBER_PRICE_LABELS[chain]}
+            </label>
+          ))}
         </div>
         <p className="optimisation-note">
           Agora compares branch prices for your chosen products. For items set to “Choose for me”,
@@ -131,7 +267,12 @@ function BasketResults({ basket, requestedCount }) {
 export default function Optimisation() {
   const { items, stores, canCompare, catalog, error, retry } = useBasketCatalog();
   const [selections] = useProductSelections(items);
-  const basket = useMemo(() => catalog ? buildBasket(catalog, selections) : null, [catalog, selections]);
+  const [memberships, setMembership] = useMembershipPrices();
+  const basket = useMemo(
+    () => catalog ? buildBasket(discountedCatalog(catalog, memberships), selections) : null,
+    [catalog, selections, memberships],
+  );
+  const chains = Object.keys(MEMBER_PRICE_LABELS).filter((chain) => stores.some((store) => store.chain === chain));
   const requestedCount = items.reduce((total, item) => total + item.count, 0);
 
   return (
@@ -165,7 +306,15 @@ export default function Optimisation() {
           <button type="button" onClick={retry}>Try again</button>
         </section>
       )}
-      {basket && <BasketResults basket={basket} requestedCount={requestedCount} />}
+      {basket && (
+        <BasketResults
+          basket={basket}
+          requestedCount={requestedCount}
+          chains={chains}
+          memberships={memberships}
+          setMembership={setMembership}
+        />
+      )}
     </main>
   );
 }
