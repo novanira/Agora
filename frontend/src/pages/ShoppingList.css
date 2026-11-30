@@ -32,9 +32,10 @@
 }
 
 .item-circle {
-  width: 18px;
-  height: 18px;
-  border: 2px solid #b9c9bd;
+  width: 8px;
+  height: 8px;
+  border: 2px solid #aaaaaa;
+  background-color: #aaaaaa;
   border-radius: 50%;
 }
 
