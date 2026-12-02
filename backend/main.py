@@ -112,6 +112,3 @@ async def test_paknsave_products(
         queries=query,
         store_id=store_id,
     )
-
-
-
