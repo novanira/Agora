@@ -30,7 +30,7 @@ async def root():
 async def test():
     return {
         "status": "ok",
-        "number": 1234567890,
+        "number": 123456789,
         'i':"sa"
     }
 
