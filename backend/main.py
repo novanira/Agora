@@ -47,10 +47,12 @@ async def test_new_world_stores():
 async def test_new_world_products(
     store_id: str,
     query: list[str] = Query(...),
+    raw: bool = Query(False)
 ):
     return await connectors["new_world"].search_products(
         queries=query,
         store_id=store_id,
+        raw=raw
     )
 
 
@@ -69,6 +71,7 @@ async def test_woolworths_stores():
 async def test_woolworths_products(
     store_id: str,
     query: list[str] = Query(...),
+    raw: bool = Query(False)
 ):
     try:
         matches = await connectors[
@@ -76,6 +79,7 @@ async def test_woolworths_products(
         ].search_products(
             queries=query,
             store_id=store_id,
+            raw=raw
         )
 
     except Exception as exc:
@@ -86,6 +90,9 @@ async def test_woolworths_products(
                 "message": str(exc),
             },
         )
+
+    if raw:
+        return JSONResponse(content=matches)
 
     return JSONResponse(
         content={
@@ -107,10 +114,12 @@ async def test_paknsave_stores():
 async def test_paknsave_products(
     store_id: str,
     query: list[str] = Query(...),
+    raw: bool = Query(False)
 ):
     return await connectors["paknsave"].search_products(
         queries=query,
         store_id=store_id,
+        raw=raw
     )
 
 

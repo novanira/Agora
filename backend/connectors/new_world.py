@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import time
+from collections.abc import Iterable
 
 import httpx
 
@@ -85,8 +86,14 @@ class NewWorldConnector(SupermarketConnector):
         limit: int = 48,
         page: int = 1,
         pages: int | None = None,
-    ) -> dict[str, list]:
-        """Fetch all results by default, or at most ``pages`` pages per query."""
+        raw: bool = False,
+    ) -> dict[str, list[Product | dict]]:
+        """Return unique products per query, starting at the one-based ``page``.
+
+        ``limit`` sets the page size and ``pages`` caps pages per query.
+        With ``raw=True``, return the original retailer dictionaries in place
+        of Product objects, preserving result order and duplicate filtering.
+        """
         if not store_id:
             raise ValueError("store_id is required")
 
@@ -101,20 +108,10 @@ class NewWorldConnector(SupermarketConnector):
         if pages is not None and (type(pages) is not int or pages < 1):
             raise ValueError("pages must be None or a positive integer")
 
-        # Always work internally with a list.
         if isinstance(queries, str):
             queries = [queries]
-
-        # Strip empty queries and remove duplicates while
-        # preserving the original order.
-        queries = list(
-            dict.fromkeys(
-                query.strip()
-                for query in queries
-                if isinstance(query, str) and query.strip()
-            )
-        )
-
+        terms = (query.strip() for query in queries if isinstance(query, str))
+        queries = list(dict.fromkeys(term for term in terms if term))
         if not queries:
             return {}
 
@@ -123,9 +120,7 @@ class NewWorldConnector(SupermarketConnector):
             # This reuses the cached guest token while valid.
             token = await self.get_guest_token(client)
 
-            semaphore = asyncio.Semaphore(
-                self.MAX_CONCURRENT_SEARCHES
-            )
+            semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_SEARCHES)
 
             async def search(query: str):
                 async with semaphore:
@@ -137,8 +132,8 @@ class NewWorldConnector(SupermarketConnector):
                         limit=limit,
                         page=page,
                         pages=pages,
+                        raw=raw,
                     )
-
                     return query, products
 
             results = await asyncio.gather(
@@ -146,7 +141,6 @@ class NewWorldConnector(SupermarketConnector):
             )
 
         return dict(results)
-
 
     async def _search_one(
         self,
@@ -157,87 +151,55 @@ class NewWorldConnector(SupermarketConnector):
         limit: int,
         page: int,
         pages: int | None = None,
-    ) -> list[Product]:
-        """Fetch all or up to ``pages`` pages and return unique Product objects."""
-        all_products: list[Product] = []
-        seen_product_ids: set[str] = set()
-        start_page_index = page - 1
+        raw: bool = False,
+    ) -> list[Product | dict]:
+        products: list[Product | dict] = []
+        seen_ids: set[str] = set()
+        first_index = page - 1
+        end_index = first_index + pages if pages is not None else None
 
-        def add_products(raw_products: list[dict]) -> None:
-            for raw_product in raw_products:
-                product = self._to_product(raw_product, store_id)
-                if product is None:
+        async def fetch(page_index: int) -> list[dict]:
+            return await self._fetch_product_page(
+                client=client,
+                token=token,
+                query=query,
+                store_id=store_id,
+                limit=limit,
+                page_index=page_index,
+            )
+
+        def collect(rows: list[dict]) -> None:
+            if raw:
+                self._collect_raw_products(rows, seen_ids, products)
+                return
+
+            for row in rows:
+                product = self._to_product(row, store_id)
+                if product is None or product.product_id in seen_ids:
                     continue
+                seen_ids.add(product.product_id)
+                products.append(product)
 
-                product_id = str(product.product_id)
-                if product_id in seen_product_ids:
-                    continue
-
-                seen_product_ids.add(product_id)
-                all_products.append(product)
-
-        first_page = await self._fetch_product_page(
-            client=client,
-            token=token,
-            query=query,
-            store_id=store_id,
-            limit=limit,
-            page_index=start_page_index,
-        )
-
-        add_products(first_page)
-
+        first_page = await fetch(first_index)
+        collect(first_page)
         if len(first_page) < limit:
-            return all_products
+            return products
 
-        next_page_index = start_page_index + 1
-
-        while True:
-            page_indexes = list(
-                range(
-                    next_page_index,
-                    next_page_index + self.MAX_CONCURRENT_PAGES,
-                )
+        next_index = first_index + 1
+        while end_index is None or next_index < end_index:
+            batch_end = next_index + self.MAX_CONCURRENT_PAGES
+            if end_index is not None:
+                batch_end = min(batch_end, end_index)
+            results = await asyncio.gather(
+                *(fetch(index) for index in range(next_index, batch_end))
             )
-            if pages is not None:
-                page_indexes = [
-                    index for index in page_indexes
-                    if index < start_page_index + pages
-                ]
-            if not page_indexes:
-                break
+            for rows in results:
+                collect(rows)
+                if len(rows) < limit:
+                    return products
+            next_index = batch_end
 
-            page_results = await asyncio.gather(
-                *(
-                    self._fetch_product_page(
-                        client=client,
-                        token=token,
-                        query=query,
-                        store_id=store_id,
-                        limit=limit,
-                        page_index=page_index,
-                    )
-                    for page_index in page_indexes
-                )
-            )
-
-            reached_last_page = False
-
-            for raw_products in page_results:
-                if reached_last_page:
-                    break
-
-                add_products(raw_products)
-
-                if len(raw_products) < limit:
-                    reached_last_page = True
-
-            if reached_last_page:
-                break
-
-            next_page_index += self.MAX_CONCURRENT_PAGES
-
-        return all_products
+        return products
 
     async def _fetch_product_page(
         self,
@@ -309,24 +271,11 @@ class NewWorldConnector(SupermarketConnector):
                 "'products' was not a list"
             )
 
-        return [
-            product
-            for product in products
-            if isinstance(product, dict)
-        ]
+        return [product for product in products if isinstance(product, dict)]
 
-
-
-
-    def _to_product(
-        self,
-        raw_product: dict,
-        store_id: str,
-    ) -> Product | None:
-
-        # print(raw_product)
-
-        """Convert one New World result into the shared Product model."""
+    @staticmethod
+    def _product_id_and_name(raw_product: dict) -> tuple[str, str] | None:
+        """Identify a valid New World or PAK’nSAVE listing before conversion."""
         product_id = (
             raw_product.get("productID")
             or raw_product.get("productId")
@@ -339,12 +288,34 @@ class NewWorldConnector(SupermarketConnector):
             or raw_product.get("displayName")
         )
 
-        if (
-            product_id in (None, "")
-            or not isinstance(name, str)
-            or not name.strip()
-        ):
+        if product_id in (None, "") or not isinstance(name, str):
             return None
+        name = name.strip()
+        return (str(product_id), name) if name else None
+
+    @staticmethod
+    def _collect_raw_products(
+        rows: Iterable[object],
+        seen_ids: set[str],
+        products: list[Product | dict],
+    ) -> None:
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            details = NewWorldConnector._product_id_and_name(row)
+            if details is None:
+                continue
+            product_id, _ = details
+            if product_id not in seen_ids:
+                seen_ids.add(product_id)
+                products.append(row)
+
+    def _to_product(self, raw_product: dict, store_id: str) -> Product | None:
+        """Convert one New World result into the shared Product model."""
+        details = self._product_id_and_name(raw_product)
+        if details is None:
+            return None
+        product_id, name = details
 
         price = self._get_price(raw_product)
         if price is None:
@@ -363,14 +334,12 @@ class NewWorldConnector(SupermarketConnector):
         if brand is not None:
             brand = str(brand).strip() or None
 
-        name = name.strip()
-
         if brand and not name.lower().startswith(brand.lower()):
             name = f"{brand} {name}"
 
         amount, quantity, unit = self._get_amount_quantity_and_unit(
             raw_product,
-            str(product_id),
+            product_id,
         )
 
         category_levels = self._get_category_levels(raw_product)
@@ -378,7 +347,7 @@ class NewWorldConnector(SupermarketConnector):
         return Product(
             supermarket="New World",
             store_id=str(store_id),
-            product_id=str(product_id),
+            product_id=product_id,
             name=name,
             price=price,
             promotion=promotion,
@@ -389,17 +358,14 @@ class NewWorldConnector(SupermarketConnector):
             quantity=quantity,
             unit=unit,
             barcode=raw_product.get("barcode") or raw_product.get("gtin"),
-            image_url=self._get_image_url(raw_product, str(product_id)),
+            image_url=self._get_image_url(raw_product, product_id),
             product_url=(
                 raw_product.get("productUrl")
                 or raw_product.get("url")
-                or f"{self.BASE_WEB_URL}/shop/product/{str(product_id).lower()}"
+                or f"{self.BASE_WEB_URL}/shop/product/{product_id.lower()}"
             ),
             available=self._is_available(raw_product),
         )
-
-
-
 
     @staticmethod
     def _get_category_levels(

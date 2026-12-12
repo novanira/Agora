@@ -195,8 +195,9 @@ class PakNSaveConnector(SupermarketConnector):
         limit: int,
         page: int,
         pages: int | None = None,
-    ) -> list[Product]:
-        products: list[Product] = []
+        raw: bool = False,
+    ) -> list[Product | dict]:
+        products: list[Product | dict] = []
         seen_ids: set[str] = set()
         first_index = page - 1
         end_index = first_index + pages if pages is not None else None
@@ -212,16 +213,17 @@ class PakNSaveConnector(SupermarketConnector):
             )
 
         def collect(rows: list[object]) -> None:
-            for raw_product in rows:
-                if not isinstance(raw_product, dict):
+            if raw:
+                NewWorldConnector._collect_raw_products(rows, seen_ids, products)
+                return
+
+            for row in rows:
+                if not isinstance(row, dict):
                     continue
-                product = self._to_product(raw_product, store_id)
-                if product is None:
+                product = self._to_product(row, store_id)
+                if product is None or product.product_id in seen_ids:
                     continue
-                product_id = str(product.product_id)
-                if product_id in seen_ids:
-                    continue
-                seen_ids.add(product_id)
+                seen_ids.add(product.product_id)
                 products.append(product)
 
         first_page = await fetch(first_index)
@@ -250,17 +252,10 @@ class PakNSaveConnector(SupermarketConnector):
         return products
 
     def _to_product(self, raw_product: dict, store_id: str) -> Product | None:
-        product_id = (
-            raw_product.get("productID") or raw_product.get("productId") or raw_product.get("id")
-        )
-        name = (
-            raw_product.get("name") or raw_product.get("productName") or raw_product.get("displayName")
-        )
-        if product_id in (None, "") or not isinstance(name, str) or not name.strip():
+        details = NewWorldConnector._product_id_and_name(raw_product)
+        if details is None:
             return None
-
-        product_id = str(product_id)
-        name = name.strip()
+        product_id, name = details
         brand = raw_product.get("brand")
         if isinstance(brand, dict):
             brand = brand.get("name")
@@ -310,7 +305,14 @@ class PakNSaveConnector(SupermarketConnector):
         limit: int = 48,
         page: int = 1,
         pages: int | None = None,
-    ) -> dict:
+        raw: bool = False,
+    ) -> dict[str, list[Product | dict]]:
+        """Return unique products per query, starting at the one-based ``page``.
+
+        ``limit`` sets the page size and ``pages`` caps pages per query.
+        With ``raw=True``, return the original retailer dictionaries in place
+        of Product objects, preserving result order and duplicate filtering.
+        """
         if not store_id:
             raise ValueError("store_id is required")
         store_id = str(store_id)
@@ -320,15 +322,18 @@ class PakNSaveConnector(SupermarketConnector):
             raise ValueError("page must be at least 1")
         if pages is not None and (type(pages) is not int or pages < 1):
             raise ValueError("pages must be None or a positive integer")
+
         if isinstance(queries, str):
             queries = [queries]
-        queries = list(dict.fromkeys(query.strip() for query in queries if isinstance(query, str) and query.strip()))
+        terms = (query.strip() for query in queries if isinstance(query, str))
+        queries = list(dict.fromkeys(term for term in terms if term))
         if not queries:
             return {}
 
         async with self._create_client() as client:
             token = await self.get_guest_token(client)
             semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_SEARCHES)
+
             async def search(query: str):
                 async with semaphore:
                     products = await self._search_one(
@@ -339,8 +344,8 @@ class PakNSaveConnector(SupermarketConnector):
                         limit=limit,
                         page=page,
                         pages=pages,
+                        raw=raw,
                     )
-
                     return query, products
 
             results = await asyncio.gather(

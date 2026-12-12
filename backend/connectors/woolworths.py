@@ -377,14 +377,13 @@ class WoolworthsConnector(SupermarketConnector):
         limit: int = 48,
         page: int = 1,
         pages: int | None = None,
-    ) -> dict[str, list[Product]]:
-        """
-        By default, return every result for each query from ``page`` onward.
+        raw: bool = False,
+    ) -> dict[str, list[Product | dict]]:
+        """Return unique products per query, starting at the one-based ``page``.
 
-        ``pages`` optionally caps the number of pages fetched per query.
-
-        ``limit`` is the Woolworths page size, not a cap on the total number of
-        returned products. Woolworths currently allows at most 48 per page.
+        ``limit`` sets the page size and ``pages`` caps pages per query.
+        With ``raw=True``, return the original retailer dictionaries in place
+        of Product objects, preserving result order and duplicate filtering.
         """
         if not store_id:
             raise ValueError("store_id is required")
@@ -402,16 +401,8 @@ class WoolworthsConnector(SupermarketConnector):
 
         if isinstance(queries, str):
             queries = [queries]
-
-        # Strip blanks and remove duplicate queries while preserving order.
-        queries = list(
-            dict.fromkeys(
-                cleaned
-                for query in queries
-                if isinstance(query, str) and (cleaned := query.strip())
-            )
-        )
-
+        terms = (query.strip() for query in queries if isinstance(query, str))
+        queries = list(dict.fromkeys(term for term in terms if term))
         if not queries:
             return {}
 
@@ -443,6 +434,7 @@ class WoolworthsConnector(SupermarketConnector):
                         page_size=limit,
                         start_page=page,
                         pages=pages,
+                        raw=raw,
                     )
                     return query, products
 
@@ -524,20 +516,19 @@ class WoolworthsConnector(SupermarketConnector):
         page_size: int,
         start_page: int = 1,
         pages: int | None = None,
-    ) -> list[Product]:
-        """Fetch all or up to ``pages`` pages and convert them to Product objects."""
-        first_products, pagination = await self._search_page(
-            client=client,
-            query=query,
-            page_size=page_size,
-            page=start_page,
-        )
+        raw: bool = False,
+    ) -> list[Product | dict]:
+        async def fetch_page(number: int) -> tuple[list[dict], dict]:
+            rows, pagination = await self._search_page(
+                client=client,
+                query=query,
+                page_size=page_size,
+                page=number,
+            )
+            self._verify_store(products=rows, expected_store_key=expected_store_key)
+            return rows, pagination
 
-        self._verify_store(
-            products=first_products,
-            expected_store_key=expected_store_key,
-        )
-
+        first_products, pagination = await fetch_page(start_page)
         total_pages = self._get_total_pages(
             pagination=pagination,
             fallback_page_size=page_size,
@@ -545,29 +536,14 @@ class WoolworthsConnector(SupermarketConnector):
         if pages is not None:
             total_pages = min(total_pages, start_page + pages - 1)
 
-        # totalPages is a count, not a last-page index. Therefore if there are
-        # exactly 96 products at 48/page, total_pages == 2 and only page 2 is
-        # requested after the first page.
-        #
-        # Refill each free page slot immediately instead of waiting for a whole
-        # batch. Store results by page index to preserve provider ordering.
+        # Workers share the page iterator but write to slots in retailer order.
         remaining_pages = range(start_page + 1, total_pages + 1)
         raw_pages = [first_products] + [[] for _ in remaining_pages]
         page_iterator = iter(enumerate(remaining_pages, start=1))
 
         async def fetch_pages():
             for index, page_number in page_iterator:
-                page_products, _ = await self._search_page(
-                    client=client,
-                    query=query,
-                    page_size=page_size,
-                    page=page_number,
-                )
-                self._verify_store(
-                    products=page_products,
-                    expected_store_key=expected_store_key,
-                )
-                raw_pages[index] = page_products
+                raw_pages[index], _ = await fetch_page(page_number)
 
         workers = [
             asyncio.create_task(fetch_pages())
@@ -582,26 +558,21 @@ class WoolworthsConnector(SupermarketConnector):
             await asyncio.gather(*workers, return_exceptions=True)
             raise
 
-        # Sponsored products can occasionally repeat an organic result. Keep the
-        # first occurrence of each SKU so Agora gets one Product per product_id.
-        products: list[Product] = []
+        # Organic and sponsored listings can share an SKU. Keep the first valid one.
+        products: list[Product | dict] = []
         seen_skus: set[str] = set()
-
-        for raw_products in raw_pages:
-            for raw_product in raw_products:
-                sku = str(raw_product.get("sku", "")).strip()
+        for rows in raw_pages:
+            for row in rows:
+                sku = str(row.get("sku", "")).strip()
                 if not sku or sku in seen_skus:
                     continue
-
-                product = self._to_product(
-                    raw_product=raw_product,
-                    store_id=store_id,
-                )
-                if product is None:
+                if raw and not str(row.get("productName", "")).strip():
                     continue
 
-                seen_skus.add(sku)
-                products.append(product)
+                product = row if raw else self._to_product(row, store_id)
+                if product is not None:
+                    seen_skus.add(sku)
+                    products.append(product)
 
         return products
 
