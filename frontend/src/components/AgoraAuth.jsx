@@ -1,13 +1,21 @@
 import { useState } from "react";
 import { AuthProvider, useDescope, useSession } from "@descope/react-sdk";
 import { NavLink, useNavigate } from "react-router";
+import { AccountProvider } from "./AgoraAccount";
 
 // Paste the public Project ID from Descope Project Settings between the quotes.
 export const descopeProjectId = "Paps23MXQCEoZeh2uIa57PaaBenZ61qa";
 
 export function AgoraAuthProvider({ children }) {
   if (!descopeProjectId) return children;
-  return <AuthProvider projectId={descopeProjectId}>{children}</AuthProvider>;
+
+  return (
+    <AuthProvider projectId={descopeProjectId}>
+      <AccountProvider>
+        {children}
+      </AccountProvider>
+    </AuthProvider>
+  );
 }
 
 function LoginLink() {

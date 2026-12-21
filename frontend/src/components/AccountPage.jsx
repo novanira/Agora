@@ -69,7 +69,7 @@ function PasswordFlow() {
         flowId={flowId}
         redirectUrl={redirectUrl}
         theme="light"
-        themeOverride={agoraTheme}
+        themeOverride={JSON.stringify(agoraTheme)}
         onReady={() => setStatus("ready")}
         onError={() => setStatus((current) => current === "loading" ? "error" : current)}
         onSuccess={handleSuccess}
