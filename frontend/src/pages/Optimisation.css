@@ -24,6 +24,7 @@
 .optimisation-page h2 {
   margin: 0 0 12px;
   font-size: 18px;
+  line-height: 1;
 }
 
 .optimisation-panel p,
@@ -39,7 +40,7 @@
 }
 
 .optimisation-overview {
-  margin-bottom: 24px;
+  margin-bottom: 30px;
   background: #edf5ee;
 }
 
@@ -62,6 +63,11 @@
 
 .optimisation-total p {
   font-size: 14px;
+}
+
+h2#optimisation-plan {
+  font-size: 24px;
+  margin-bottom: 16px;
 }
 
 .optimisation-overview > .optimisation-note {
@@ -236,6 +242,10 @@
   overflow-wrap: anywhere;
   font-size: 14px;
   line-height: 1.5;
+}
+
+.optimisation-panel.optimisation-comparison {
+  margin-top: 40px;
 }
 
 @media (width > 750px) {

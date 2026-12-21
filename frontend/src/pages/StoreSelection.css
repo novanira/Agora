@@ -134,7 +134,7 @@ button.saved-supermarkets-link {
 
 @media (width > 800px) {
   .store-selection-page .stores-layout {
-    grid-template-columns: minmax(270px, 350px) minmax(0, 1fr);
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
     column-gap: clamp(24px, 3vw, 40px);
     align-items: stretch;
   }
@@ -160,9 +160,9 @@ button.saved-supermarkets-link {
 }
 
 .page-heading.store-page-heading h1 {
-  font-size: clamp(30px, calc(10px + 2vw), 34px);
+  font-size: clamp(30px, calc(24px + 1vw), 36px);
   letter-spacing: -1px;
-  margin: 8px 0;
+  margin: 8px 0 10px;
 }
 
 .page-heading.store-page-heading p {
@@ -224,10 +224,10 @@ button.saved-supermarkets-link {
 
 @media (max-width: 800px) {
   .page.store-selection-page {
-    padding: 22px 16px 32px;
+    padding: 22px 20px 24px;
   }
 
   .page-heading.store-page-heading h1 {
-    font-size: 28px;
+    font-size: 32px;
   }
 }

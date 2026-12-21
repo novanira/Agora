@@ -175,7 +175,7 @@ input::placeholder {
 
 .page-heading h1,
 .list-heading h1 {
-  font-size: clamp(29px, 4vw, 38px);
+  font-size: clamp(29px, 4vw, 42px);
   letter-spacing: -1.3px;
   margin: 12px 0;
 }

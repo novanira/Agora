@@ -229,7 +229,7 @@ function groupProductChoices(candidates, matches, storeCount) {
         }
     }
     const adjustedRank = ({ rank, availableCount }) =>
-        rank - Math.min(availableCount, 6) - (availableCount === storeCount ? 3 : 0);
+        rank - Math.min(availableCount, 5) - (availableCount === storeCount ? 5 : 0);
 
     return choices.sort((a, b) => adjustedRank(a) - adjustedRank(b) || b.availableCount - a.availableCount);
 }

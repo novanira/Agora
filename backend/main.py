@@ -1,4 +1,5 @@
 # main.py
+
 from fastapi import FastAPI, Query
 from connectors.registry import connectors
 from fastapi.responses import JSONResponse
@@ -6,9 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from routes.optimise import router as optimise_router
 from routes.stores import router as stores_router
+from routes.account import router as account_router
 
 
 app = FastAPI()
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -16,11 +19,14 @@ app.add_middleware(
         "http://localhost:5173",
         "https://agora.gt.tc",
     ],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "PATCH", "PUT"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
 
 app.include_router(optimise_router)
 app.include_router(stores_router)
+app.include_router(account_router)
 
 @app.get("/")
 async def root():

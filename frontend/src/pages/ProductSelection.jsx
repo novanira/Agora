@@ -138,7 +138,7 @@ function ProductCard({ item, stores, option, selected, onSelect, memberships }) 
         )}
         {priceLabel && <span className="product-selection-offer-detail">{priceLabel}</span>}
         <span className="product-selection-availability">
-          {onlyStore?.name ?? `${storeCount} stores`}
+          {onlyStore?.name ?? (storeCount === stores.length ? <span>All stores</span> : `${storeCount} stores`)}
         </span>
       </span>
     </label>

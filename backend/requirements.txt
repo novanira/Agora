@@ -1,5 +1,7 @@
 fastapi
 uvicorn[standard]
 httpx
-pydantic
+pydantic>=2,<3
 rapidfuzz
+descope>=2.20,<3
+PyJWT>=2.10,<3
