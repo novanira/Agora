@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Descope } from "@descope/react-sdk";
-import { useHref, useNavigate } from "react-router";
+import { Navigate, useHref } from "react-router";
+import { useAccount } from "./AgoraAccount";
 import { descopeProjectId } from "./AgoraAuth";
 
 const flowId = "passwords-with-explicit-sign-up";
@@ -21,7 +22,6 @@ const agoraTheme = {
 };
 
 function PasswordFlow() {
-  const navigate = useNavigate();
   const loginPath = useHref("/login");
   const redirectUrl = new URL(loginPath, window.location.origin).href;
   const [status, setStatus] = useState("loading");
@@ -39,11 +39,7 @@ function PasswordFlow() {
   }
 
   function handleSuccess(event) {
-    if (event.detail?.sessionJwt || event.detail?.user?.userId) {
-      navigate("/list", { replace: true });
-      return;
-    }
-    setStatus("complete");
+    setStatus(event.detail?.sessionJwt ? "loading" : "complete");
   }
 
   if (status === "complete") {
@@ -80,6 +76,7 @@ function PasswordFlow() {
 
 export default function AccountPage() {
   const heading = useRef(null);
+  const { signedIn } = useAccount();
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -87,6 +84,8 @@ export default function AccountPage() {
     heading.current?.focus();
     return () => { document.title = previousTitle; };
   }, []);
+
+  if (signedIn) return <Navigate to="/list" replace />;
 
   return (
     <main className="account-page" aria-labelledby="account-heading">
