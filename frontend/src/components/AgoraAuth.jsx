@@ -1,10 +1,16 @@
 import { useState } from "react";
-import { AuthProvider, useDescope, useSession } from "@descope/react-sdk";
+import { AuthProvider, useDescope } from "@descope/react-sdk";
 import { NavLink, useNavigate } from "react-router";
-import { AccountProvider } from "./AgoraAccount";
 
-// Paste the public Project ID from Descope Project Settings between the quotes.
-export const descopeProjectId = "Paps23MXQCEoZeh2uIa57PaaBenZ61qa";
+import {
+  AccountProvider,
+  useAccount,
+} from "./AgoraAccount";
+
+
+export const descopeProjectId =
+  "Paps23MXQCEoZeh2uIa57PaaBenZ61qa";
+
 
 export function AgoraAuthProvider({ children }) {
   if (!descopeProjectId) return children;
@@ -18,16 +24,30 @@ export function AgoraAuthProvider({ children }) {
   );
 }
 
+
 function LoginLink() {
-  return <NavLink to="/login" className="agora-account-nav-link">Log in</NavLink>;
+  return (
+    <NavLink
+      to="/login"
+      className="agora-account-nav-link"
+    >
+      Log in
+    </NavLink>
+  );
 }
 
-function ConnectedAccountNav() {
-  const { isAuthenticated } = useSession();
+
+export function LogoutButton({
+  isLoggingOut,
+  setIsLoggingOut,
+}) {
+  const { saving } = useAccount();
   const { logout } = useDescope();
+
   const navigate = useNavigate();
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
   const [logoutError, setLogoutError] = useState(false);
+
 
   async function handleLogout() {
     setLogoutError(false);
@@ -35,36 +55,60 @@ function ConnectedAccountNav() {
 
     try {
       const result = await logout();
+
       if (result.ok) {
         navigate("/", { replace: true });
-      } else {
-        setLogoutError(true);
+        return;
       }
+
     } catch {
-      setLogoutError(true);
-    } finally {
-      setIsLoggingOut(false);
+      // Allow retry if Descope could not end the session.
     }
+
+    setLogoutError(true);
+    setIsLoggingOut(false);
   }
 
-  if (!isAuthenticated) return <LoginLink />;
 
   return (
     <div className="agora-account-nav">
+
       <button
         type="button"
-        className="agora-account-nav-link"
+        className="profile-logout"
         onClick={handleLogout}
-        disabled={isLoggingOut}
+        disabled={isLoggingOut || saving}
         aria-busy={isLoggingOut}
       >
         Log out
       </button>
-      {logoutError && <p className="account-logout-error" role="alert">Couldn’t log out. Try again.</p>}
+
+      {logoutError && (
+        <p className="account-error" role="alert">
+          Couldn’t log out. Try again.
+        </p>
+      )}
+
     </div>
   );
 }
 
+
 export function AccountNav() {
-  return descopeProjectId ? <ConnectedAccountNav /> : <LoginLink />;
+  const { account, signedIn } = useAccount();
+
+  if (!signedIn) return <LoginLink />;
+
+  const name =
+    account?.display_name?.trim() || "Account";
+
+  return (
+    <NavLink
+      to="/account"
+      className="agora-account-nav-link profile-link"
+      title={name}
+    >
+      {name}
+    </NavLink>
+  );
 }

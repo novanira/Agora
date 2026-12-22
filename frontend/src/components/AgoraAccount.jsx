@@ -2,13 +2,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 
-import { useSession, useUser } from "@descope/react-sdk";
+import { useSession } from "@descope/react-sdk";
 
-const ACCOUNT_URL =
-  "https://agora-72bb.onrender.com/me/bootstrap";
+
+const ACCOUNT_URL = "https://agora-72bb.onrender.com/me";
 
 
 const AccountContext = createContext({
@@ -24,6 +25,56 @@ export function useAccount() {
 }
 
 
+// Retrieve the user ID from the existing session token.
+// The backend independently verifies authentication.
+function tokenSubject(token) {
+  try {
+    const payload = token
+      .split(".")[1]
+      .replace(/-/g, "+")
+      .replace(/_/g, "/");
+
+    return JSON.parse(atob(payload)).sub;
+  } catch {
+    return null;
+  }
+}
+
+
+async function requestAccount(token, userId, changes, signal) {
+  const response = await fetch(
+    changes ? ACCOUNT_URL : ACCOUNT_URL + "/bootstrap",
+    {
+      method: changes ? "PATCH" : "POST",
+
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+
+      body: JSON.stringify(changes ?? {}),
+
+      signal,
+      credentials: "omit",
+      cache: "no-store",
+      redirect: "error",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error("Account request failed.");
+  }
+
+  const data = await response.json();
+
+  if (!data.id || (userId && data.id !== userId)) {
+    throw new Error("Account identity mismatch.");
+  }
+
+  return data;
+}
+
+
 export function AccountProvider({ children }) {
   const {
     isAuthenticated,
@@ -32,119 +83,192 @@ export function AccountProvider({ children }) {
     claims,
   } = useSession();
 
-  const { user } = useUser();
+  const token = isAuthenticated && sessionToken;
 
-  const userId = claims?.sub ?? user?.userId;
-
-  console.log("Agora session check:", {
-    isAuthenticated,
-    isSessionLoading,
-    hasToken: Boolean(sessionToken),
-    hasUserId: Boolean(claims?.sub),
-  });
-
-  if (!isAuthenticated) {
-    return (
-      <AccountContext.Provider
-        value={{
-          account: null,
-          signedIn: false,
-          checking: isSessionLoading,
-          error: null,
-        }}
-      >
-        {children}
-      </AccountContext.Provider>
-    );
-  }
-
-  return (
-    <SignedInAccount
-      key={userId}
-      userId={userId}
-      token={sessionToken}
-    >
-      {children}
-    </SignedInAccount>
+  const subject = useMemo(
+    () => token && tokenSubject(token),
+    [token]
   );
-}
+
+  const userId = subject || claims?.sub;
+  const session = token && (userId || token);
+
+  const [state, setState] = useState(null);
 
 
-function SignedInAccount({ children, userId, token }) {
-  const [account, setAccount] = useState(null);
-  const [error, setError] = useState(null);
+  // Keep the application mounted and isolate each user's data.
+  const current =
+    session && state?.session === session ? state : null;
+
+  const account = current?.account ?? null;
+  const needsAccount = !current;
+
+  const error =
+    isAuthenticated && !token && !isSessionLoading
+      ? "Your session is unavailable. Please log in again."
+      : current?.error;
+
 
   useEffect(() => {
-    if (account) return;
-
     if (!token) {
-      setError("Missing Descope session token.");
+      setState(null);
       return;
     }
 
-    const controller = new AbortController();
+    if (!needsAccount) return;
 
-    async function loadAccount() {
-      if (controller.signal.aborted) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
 
       try {
-        const response = await fetch(ACCOUNT_URL, {
-          method: "POST",
+        const data = await requestAccount(
+          token,
+          userId,
+          null,
+          signal
+        );
 
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-
-          body: JSON.stringify({}),
-
-          signal: controller.signal,
-          credentials: "omit",
-          cache: "no-store",
-          redirect: "error",
-        });
-
-        if (!response.ok) {
-          throw new Error(
-            `Account request failed: ${response.status}`
-          );
+        if (!signal.aborted) {
+          setState({
+            session,
+            account: data,
+          });
         }
-
-        const data = await response.json();
-
-        if (!data.id || (userId && data.id !== userId)) {
-          throw new Error("Account identity mismatch.");
+      } catch {
+        if (!signal.aborted) {
+          setState({
+            session,
+            error: "Couldn’t load your account.",
+          });
         }
-
-        if (!controller.signal.aborted) {
-          setAccount(data);
-          setError(null);
-        }
-
-      } catch (error) {
-        if (controller.signal.aborted) return;
-
-        console.error("Account loading failed:", error);
-        setError(error.message);
       }
-    }
-
-    queueMicrotask(loadAccount);
+    });
 
     return () => controller.abort();
 
-  }, [account, userId, token]);
+  }, [token, userId, session, needsAccount]);
+
+
+  function retry() {
+    if (!token) return window.location.reload();
+
+    setState(null);
+  }
+
+
+  async function saveAccount(changes) {
+    if (!account || current.saving) return false;
+
+    // Apply membership changes immediately.
+    const pending = {
+      session,
+      saving: true,
+
+      account: changes.memberships
+        ? {
+            ...account,
+            memberships: {
+              ...account.memberships,
+              ...changes.memberships,
+            },
+          }
+        : account,
+    };
+
+    setState(pending);
+
+    try {
+      const data = await requestAccount(
+        token,
+        account.id,
+        changes
+      );
+
+      // Avoid recalculating the basket when the saved
+      // memberships match the changes already displayed.
+      const { memberships } = pending.account;
+
+      if (
+        Object.keys(memberships).every(
+          (chain) => memberships[chain] === data.memberships[chain]
+        )
+      ) {
+        data.memberships = memberships;
+      }
+
+      setState((previous) =>
+        previous === pending
+          ? { session, account: data }
+          : previous
+      );
+
+      return true;
+
+    } catch {
+      // Restore the previous account if saving fails.
+      setState((previous) =>
+        previous === pending
+          ? {
+              session,
+              account,
+              saveError: "Couldn’t save your changes. Please try again.",
+            }
+          : previous
+      );
+
+      return false;
+    }
+  }
+
 
   return (
     <AccountContext.Provider
       value={{
         account,
-        signedIn: true,
-        checking: !account && !error,
+        signedIn: isAuthenticated,
+
+        checking: isAuthenticated
+          ? !account && !error
+          : isSessionLoading,
+
         error,
+        retry,
+        saveAccount,
+        saving: !!current?.saving,
+        saveError: current?.saveError,
       }}
     >
       {children}
     </AccountContext.Provider>
+  );
+}
+
+
+export function AccountStatus({ children }) {
+  const { error, retry } = useAccount();
+
+  return (
+    <main className="account-page">
+      <div className="account-content">
+        {error ? (
+          <>
+            <p className="account-error" role="alert">
+              {error}
+            </p>
+
+            <button type="button" onClick={retry}>
+              Try again
+            </button>
+          </>
+        ) : (
+          <p role="status">Loading your account…</p>
+        )}
+
+        {children}
+      </div>
+    </main>
   );
 }

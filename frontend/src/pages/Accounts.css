@@ -219,3 +219,10 @@
     font-size: 13px;
   }
 }
+
+.navigation .profile-link {
+  max-width: clamp(65px, 22vw, 190px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

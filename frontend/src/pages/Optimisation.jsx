@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { buildBasket, formatPrice, productSize, SHORTLIST_SIZE } from "../services/optimisation.js";
 import { useBasketCatalog, useProductSelections } from "../services/useBasketCatalog.js";
 import "./Optimisation.css";
+import { useAccount } from "../components/AgoraAccount";
 
 const MEMBERSHIP_KEY = "agora-member-prices";
 const MEMBER_PRICE_LABELS = {
@@ -10,29 +11,140 @@ const MEMBER_PRICE_LABELS = {
   woolworths: "Use Woolworths member prices",
   paknsave: "Use PAK’nSAVE member prices",
 };
+const NO_MEMBERSHIPS = {};
+
 let savedMemberships = {};
 
+
 function useMembershipPrices() {
+  const {
+    signedIn,
+    checking,
+    account,
+    saveAccount,
+  } = useAccount();
+
+
   const [memberships, setMemberships] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem(MEMBERSHIP_KEY)) ?? savedMemberships;
+      return (
+        JSON.parse(localStorage.getItem(MEMBERSHIP_KEY))
+        ?? savedMemberships
+      );
     } catch {
       return savedMemberships;
     }
   });
 
+
+  // Authenticated users
+  if (checking || signedIn) {
+    return [
+      account?.memberships ?? NO_MEMBERSHIPS,
+
+      (chain, enabled) =>
+        saveAccount({
+          memberships: {
+            [chain]: enabled,
+          },
+        }),
+    ];
+  }
+
+
+  // Guest users
   function setMembership(chain, enabled) {
-    const next = { ...memberships, [chain]: enabled };
+    const next = {
+      ...memberships,
+      [chain]: enabled,
+    };
+
     savedMemberships = next;
     setMemberships(next);
+
     try {
-      localStorage.setItem(MEMBERSHIP_KEY, JSON.stringify(next));
+      localStorage.setItem(
+        MEMBERSHIP_KEY,
+        JSON.stringify(next)
+      );
     } catch {
-      // Keep the choice across navigation when storage is unavailable.
+      // Keep the choice in memory if storage is unavailable.
     }
   }
 
+
   return [memberships, setMembership];
+}
+
+
+export function MemberPriceControls({
+  className,
+  chains,
+  memberships,
+  setMembership,
+}) {
+  const {
+    checking,
+    error,
+    retry,
+    saving,
+    saveError,
+  } = useAccount();
+
+
+  return (
+    <div
+      className={className}
+      role="group"
+      aria-label="Member prices"
+    >
+
+      {chains.map((chain) => (
+        <label key={chain}>
+
+          <input
+            type="checkbox"
+            checked={memberships[chain] === true}
+            disabled={checking || saving || !!error}
+            onChange={(event) =>
+              setMembership(chain, event.target.checked)
+            }
+          />
+
+          {MEMBER_PRICE_LABELS[chain]}
+
+        </label>
+      ))}
+
+
+      {checking && (
+        <span role="status">
+          Loading member prices…
+        </span>
+      )}
+
+
+      {error && (
+        <span className="account-error" role="alert">
+
+          Member prices are unavailable.{" "}
+
+          <button type="button" onClick={retry}>
+            Try again
+          </button>
+
+        </span>
+      )}
+
+
+      {saveError && (
+        <span className="account-error" role="alert">
+          {saveError}
+        </span>
+      )}
+
+    </div>
+  );
 }
 
 function toCents(value) {
@@ -183,18 +295,12 @@ function BasketResults({ basket, requestedCount, chains, memberships, setMembers
             {groups.length > 0 && ` across ${groups.length} ${groups.length === 1 ? "store" : "stores"}`}
           </p>
         </div>
-        <div className="optimisation-memberships" role="group" aria-label="Member prices">
-          {chains.map((chain) => (
-            <label key={chain}>
-              <input
-                type="checkbox"
-                checked={memberships[chain] === true}
-                onChange={(event) => setMembership(chain, event.target.checked)}
-              />
-              {MEMBER_PRICE_LABELS[chain]}
-            </label>
-          ))}
-        </div>
+        <MemberPriceControls
+          className="optimisation-memberships"
+          chains={chains}
+          memberships={memberships}
+          setMembership={setMembership}
+        />
         <p className="optimisation-note">
           Agora compares branch prices for your chosen products. For items set to “Choose for me”,
           it compares the first {SHORTLIST_SIZE} available results at each branch. Prices for items sold by weight may vary.

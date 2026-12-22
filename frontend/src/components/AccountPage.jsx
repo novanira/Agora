@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Descope } from "@descope/react-sdk";
 import { Navigate, useHref } from "react-router";
-import { useAccount } from "./AgoraAccount";
+import {
+  AccountStatus,
+  useAccount,
+} from "./AgoraAccount";
 import { descopeProjectId } from "./AgoraAuth";
 
 const flowId = "passwords-with-explicit-sign-up";
@@ -76,7 +79,11 @@ function PasswordFlow() {
 
 export default function AccountPage() {
   const heading = useRef(null);
-  const { signedIn } = useAccount();
+  const {
+    signedIn,
+    checking,
+    account,
+  } = useAccount();
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -85,7 +92,18 @@ export default function AccountPage() {
     return () => { document.title = previousTitle; };
   }, []);
 
-  if (signedIn) return <Navigate to="/list" replace />;
+  if (checking || (signedIn && !account)) {
+    return <AccountStatus />;
+  }
+
+  if (signedIn) {
+    return (
+      <Navigate
+        to={account.display_name?.trim() ? "/list" : "/account"}
+        replace
+      />
+    );
+  }
 
   return (
     <main className="account-page" aria-labelledby="account-heading">

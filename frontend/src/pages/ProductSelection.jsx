@@ -7,7 +7,12 @@ import {
   resolveProductChoice,
 } from "../services/optimisation.js";
 import { useBasketCatalog, useProductSelections } from "../services/useBasketCatalog.js";
-import { getOfferPrice, MEMBER_PRICE_LABELS, useMembershipPrices } from "./Optimisation.jsx";
+import {
+  getOfferPrice,
+  MEMBER_PRICE_LABELS,
+  MemberPriceControls,
+  useMembershipPrices,
+} from "./Optimisation.jsx";
 import "./ProductSelection.css";
 
 const PAGE_SIZE = 8;
@@ -372,18 +377,12 @@ export default function ProductSelection() {
       {catalog && (
         <div className="product-selection-form">
           {memberChains.length > 0 && (
-            <div className="product-selection-memberships" role="group" aria-label="Member prices">
-              {memberChains.map((chain) => (
-                <label key={chain}>
-                  <input
-                    type="checkbox"
-                    checked={memberships[chain] === true}
-                    onChange={(event) => setMembership(chain, event.target.checked)}
-                  />
-                  {MEMBER_PRICE_LABELS[chain]}
-                </label>
-              ))}
-            </div>
+            <MemberPriceControls
+              className="product-selection-memberships"
+              chains={memberChains}
+              memberships={memberships}
+              setMembership={setMembership}
+            />
           )}
           <div className="product-selection-queries">
             {catalog.items.map((item) => (

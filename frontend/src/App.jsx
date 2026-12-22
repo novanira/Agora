@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -20,6 +20,7 @@ import Login from "./pages/Login";
 import AdWallEasterEgg from "./pages/AdWallEasterEgg";
 
 import "./App.css";
+const Account = lazy(() => import("./pages/Account"));
 
 function AppLayout() {
   const { pathname } = useLocation();
@@ -53,6 +54,20 @@ function AppLayout() {
         <Route path="/product-selection" element={<ProductSelection />} />
         <Route path="/optimise" element={<Optimisation />} />
         <Route path="/login" element={<Login />} />
+        <Route
+          path="/account"
+          element={
+            <Suspense
+              fallback={
+                <p role="status" className="account-page">
+                  Loading your account…
+                </p>
+              }
+            >
+              <Account />
+            </Suspense>
+          }
+        />
         {/* <Route path="/adwalleasteregg" element={<AdWallEasterEgg />} /> */}
       </Routes>
     </div>

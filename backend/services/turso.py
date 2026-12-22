@@ -73,3 +73,59 @@ async def pipeline(requests: list[dict]) -> list[dict]:
 
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise TursoError("Database request failed") from exc
+
+async def transaction(statements: list[dict]) -> list[dict]:
+    """Execute multiple database operations in one transaction."""
+
+    steps = [
+        {
+            "stmt": execute(
+                "PRAGMA foreign_keys = ON"
+            )["stmt"]
+        }
+    ]
+
+    for request in [
+        execute("BEGIN IMMEDIATE"),
+        *statements,
+        execute("COMMIT")
+    ]:
+        steps.append({
+            "condition": {
+                "type": "ok",
+                "step": len(steps) - 1
+            },
+            "stmt": request["stmt"],
+        })
+
+    # Roll back changes if any operation fails.
+    steps.append({
+        "condition": {
+            "type": "not",
+            "cond": {
+                "type": "ok",
+                "step": len(steps) - 1
+            }
+        },
+        "stmt": execute("ROLLBACK")["stmt"],
+    })
+
+    result, = await pipeline([
+        {
+            "type": "batch",
+            "batch": {
+                "steps": steps
+            }
+        }
+    ])
+
+    results = result["step_results"]
+
+    if (
+        len(results) != len(steps)
+        or any(result["step_errors"])
+        or results[-2] is None
+    ):
+        raise TursoError("Account transaction failed")
+
+    return results[2:-2]
