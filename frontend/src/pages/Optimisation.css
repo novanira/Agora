@@ -253,3 +253,63 @@ h2#optimisation-plan {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
+
+/* Optimisation loading animation */
+
+.optimisation-loader {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+
+  pointer-events: none;
+}
+
+
+/* Spinning icon */
+
+.optimisation-loader::before {
+  content: "";
+
+  width: 36px;
+  height: 36px;
+
+  border: 3px solid #dceadf;
+  border-top-color: var(--optimisation-accent);
+  border-right-color: var(--optimisation-accent);
+  border-radius: 50%;
+}
+
+
+/* Animation */
+
+@media (prefers-reduced-motion: no-preference) {
+  .optimisation-loader::before {
+    animation: optimisation-spin 500ms linear infinite;
+  }
+}
+
+@keyframes optimisation-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+
+/* Small landscape screens */
+
+@media (max-height: 360px) {
+  .optimisation-loader {
+    position: static;
+    margin-top: 16px;
+  }
+}

@@ -226,3 +226,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Account loading state */
+
+.account-page:has(> .account-content > p[role="status"]),
+.account-page[role="status"] {
+  place-items: center;
+  text-align: center;
+  margin: 0;
+}
+
+.account-content > p[role="status"] {
+  margin: 0;
+}

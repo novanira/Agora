@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigationType } from "react-router";
 import { buildBasket, formatPrice, productSize, SHORTLIST_SIZE } from "../services/optimisation.js";
 import { useBasketCatalog, useProductSelections } from "../services/useBasketCatalog.js";
 import "./Optimisation.css";
@@ -372,12 +372,33 @@ function BasketResults({ basket, requestedCount, chains, memberships, setMembers
 
 export default function Optimisation() {
   const { items, stores, canCompare, catalog, error, retry } = useBasketCatalog();
+  const entering = useNavigationType() === "PUSH";
+
+  const [showIntro, setShowIntro] = useState(
+    entering && canCompare
+  );
   const [selections] = useProductSelections(items);
   const [memberships, setMembership] = useMembershipPrices();
   const basket = useMemo(
     () => catalog ? buildBasket(discountedCatalog(catalog, memberships), selections) : null,
     [catalog, selections, memberships],
   );
+  useEffect(() => {
+    if (!showIntro) return;
+
+    const timer = setTimeout(() => {
+      setShowIntro(false);
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [showIntro]);
+
+
+  const loading =
+    entering &&
+    canCompare &&
+    !error &&
+    (showIntro || !basket);
   const chains = Object.keys(MEMBER_PRICE_LABELS).filter((chain) => stores.some((store) => store.chain === chain));
   const requestedCount = items.reduce((total, item) => total + item.count, 0);
 
@@ -386,40 +407,48 @@ export default function Optimisation() {
       <Link className="button secondary optimisation-back" to={canCompare ? "/product-selection" : "/list"}>
         <span aria-hidden="true">←</span> {canCompare ? "Edit product choices" : "Back to shopping list"}
       </Link>
-      <div className="page-heading">
-        <h1>Basket optimisation</h1>
-        <p>Compare your shopping list across your chosen supermarkets.</p>
-      </div>
+      {loading ? (
+        <div className="optimisation-loader" role="status">
+          Optimising your basket…
+        </div>
+      ) : (
+        <>
+          <div className="page-heading">
+            <h1>Basket optimisation</h1>
+            <p>Compare your shopping list across your chosen supermarkets.</p>
+          </div>
 
-      {!canCompare && (
-        <section className="optimisation-panel">
-          <h2>Get your basket ready</h2>
-          {!items.length && <p>Add items to your shopping list to compare prices.</p>}
-          {!stores.length && (
-            <>
-              <p>Choose at least one supermarket to compare.</p>
-              <Link className="button" to="/stores" state={{ from: "/list" }}>Choose supermarkets</Link>
-            </>
+          {!canCompare && (
+            <section className="optimisation-panel">
+              <h2>Get your basket ready</h2>
+              {!items.length && <p>Add items to your shopping list to compare prices.</p>}
+              {!stores.length && (
+                <>
+                  <p>Choose at least one supermarket to compare.</p>
+                  <Link className="button" to="/stores" state={{ from: "/list" }}>Choose supermarkets</Link>
+                </>
+              )}
+            </section>
           )}
-        </section>
-      )}
-      {canCompare && !basket && !error && (
-        <div className="optimisation-panel" role="status">Comparing store prices…</div>
-      )}
-      {error && (
-        <section className="optimisation-panel">
-          <p role="alert">{error}</p>
-          <button type="button" onClick={retry}>Try again</button>
-        </section>
-      )}
-      {basket && (
-        <BasketResults
-          basket={basket}
-          requestedCount={requestedCount}
-          chains={chains}
-          memberships={memberships}
-          setMembership={setMembership}
-        />
+          {canCompare && !basket && !error && (
+            <div className="optimisation-panel" role="status">Comparing store prices…</div>
+          )}
+          {error && (
+            <section className="optimisation-panel">
+              <p role="alert">{error}</p>
+              <button type="button" onClick={retry}>Try again</button>
+            </section>
+          )}
+            {basket && (
+              <BasketResults
+                basket={basket}
+                requestedCount={requestedCount}
+                chains={chains}
+                memberships={memberships}
+                setMembership={setMembership}
+              />
+            )}
+        </>
       )}
     </main>
     
