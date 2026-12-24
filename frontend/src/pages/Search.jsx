@@ -33,7 +33,7 @@ export default function Search() {
           onChange={(event) => setQuery(event.target.value)}
         />
 
-        <button type="submit">Search</button>
+        <button disabled={true} type="submit">Coming Soon</button>
       </form>
 
       <div className="empty-card">

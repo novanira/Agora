@@ -35,3 +35,12 @@
 .search-notice {
   font-style: italic;
 }
+
+.search-bar button:disabled:hover {
+  background: #287753;
+}
+
+.search-bar button:disabled {
+  opacity: 0.55;
+  background: #287753;
+}
