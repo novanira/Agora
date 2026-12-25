@@ -59,7 +59,7 @@ export default function ShoppingList() {
     <main className="home started">
       <div className="home-content">
         <div className="list-heading">
-          <span className="eyebrow">YOUR WORKSPACE</span>
+          <span className="eyebrow">YOUR SHOPPING</span>
           <h1>My shopping list</h1>
           <p>Everything you need, all in one place.</p>
         </div>

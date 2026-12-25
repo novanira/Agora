@@ -7,7 +7,8 @@ from connectors.registry import connectors
 
 router = APIRouter(prefix="/stores", tags=["stores"])
 
-SUPERMARKETS = ("new_world", "woolworths", "paknsave")
+# SUPERMARKETS = ("new_world", "woolworths", "paknsave")
+SUPERMARKETS = ("new_world", "paknsave")
 
 
 @router.get("/all")
